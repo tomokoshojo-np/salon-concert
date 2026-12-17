@@ -3843,23 +3843,24 @@ function switchParticipantTab(tab){
 // Person-based after-party responses, scoped to each concert.
 let partyResponses=[];
 function partyCodes(value){return String(value||'').split(',').map(x=>x.trim().toLowerCase()).filter(Boolean);}
+function partyNameKey(name){return String(name||'').normalize('NFKC').replace(/[\s　]+/g,'').toLowerCase();}
 function partyPeople(cid){
   const nodes=[];
-  const add=(ref,name,codes,e,legacy='')=>nodes.push({refs:[ref],name:name||'氏名未設定',codes,entryIds:[e.id],groups:[e.type==='group'?(e.groupName||'グループ'):'ソロ'],legacy:legacy?[legacy]:[]});
+  const add=(ref,name,codes,e,legacy='')=>nodes.push({refs:[ref],name:name||'氏名未設定',nameKey:partyNameKey(name),codes,entryIds:[e.id],groups:[e.type==='group'?(e.groupName||'グループ'):'ソロ'],legacy:legacy?[legacy]:[]});
   entries.filter(e=>e.concertId===cid&&e.status!=='absent').forEach(e=>{
     if(e.type!=='group'){add('entry:'+e.id,e.name,partyCodes(e.performerCode),e,e.afterParty);return;}
     const members=(e.members||[]).map((m,i)=>typeof m==='string'?{name:m,id:'legacy-'+i}:{...m,id:m.id||'legacy-'+i});
-    const repMatches=members.filter(m=>(m.name||'').trim()===(e.groupRep||'').trim());
+    const repMatches=members.filter(m=>partyNameKey(m.name)&&partyNameKey(m.name)===partyNameKey(e.groupRep));
     members.forEach(m=>add('member:'+e.id+':'+m.id,m.name,[...partyCodes(m.code),...(repMatches.length===1&&m===repMatches[0]?partyCodes(e.performerCode):[])],e));
     if(repMatches.length!==1&&e.groupRep)add('rep:'+e.id,e.groupRep,partyCodes(e.performerCode),e);
   });
-  // Only explicit personal/representative codes join people; names never join entries.
+  // Group attendance by normalized personal name within this concert; preserve source refs and login access.
   const result=[];
   for(const node of nodes){
-    const matches=result.filter(p=>p.codes.some(code=>node.codes.includes(code)));
+    const matches=result.filter(p=>node.nameKey&&p.nameKey===node.nameKey);
     for(const p of matches){
       node.refs.push(...p.refs);node.codes.push(...p.codes);node.entryIds.push(...p.entryIds);node.groups.push(...p.groups);node.legacy.push(...p.legacy);
-      if(node.name!==p.name)node.name=p.name+' / '+node.name;
+      node.name=p.name;
       result.splice(result.indexOf(p),1);
     }
     for(const key of ['refs','codes','entryIds','groups','legacy'])node[key]=[...new Set(node[key])];
@@ -3887,9 +3888,9 @@ function partyView(cid,organizer){
   const people=partyPeople(cid).filter(p=>organizer||partyCanEdit(p,cid));
   const counts={yes:0,no:0,undecided:0,'':0};people.forEach(p=>counts[partyAnswer(p,cid).answer||'']++);
   const legacyGroups=organizer?entries.filter(e=>e.concertId===cid&&e.type==='group'&&e.afterParty):[];
-  return `<h2 class="report-title">打ち上げ</h2><p class="report-help">人ごとに回答します。同じ個人用ログインコードの出演枠は1人として集計します。グループはメンバーごとに回答してください。</p>
+  return `<h2 class="report-title">打ち上げ</h2><p class="report-help">人ごとに回答します。同じ演奏会内では、同じ名前の人を1人として集計します。グループはメンバーごとに回答してください。</p>
     <div class="capacity-summary">参加 ${counts.yes}人 ／ 不参加 ${counts.no}人 ／ 未定 ${counts.undecided}人 ／ 未回答・要確認 ${counts['']}人</div>
-    ${organizer?'<p class="report-help">同じ人が別々に表示される場合は、各出演枠の本人用コード（グループの場合はそのメンバーの個人コード）を同じにしてください。同姓同名だけでは統合しません。承認前の申込は集計に含みません。</p>':''}
+    ${organizer?'<p class="report-help">姓名の間の空白・全角半角の違いをそろえて集約します。表記が異なる場合は出演者情報の名前をそろえてください。過去の回答が食い違う場合は「要確認」となります。承認前の申込は集計に含みません。</p>':''}
     ${people.length?people.map(p=>{
       const state=partyAnswer(p,cid),domId='party-'+encodeURIComponent(p.id);
       return `<article class="report-person"><strong>${esc(p.name)}</strong><p class="report-meta">${esc(p.groups.join('・'))}</p>
